@@ -17,6 +17,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "openai>=1.0",
     "trafilatura>=2.0",
     "pdfplumber>=0.11",
     "edge-tts>=6.1",
