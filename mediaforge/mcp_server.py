@@ -172,6 +172,17 @@ async def generate_video(
     renderer.render(script, audio_path, video_path, frame_count=frame_count)
     sz = os.path.getsize(video_path)
 
+    from mediaforge.generation_log import log_entry
+
+    log_entry(
+        stage="render",
+        prompt="default engine (MCP)",
+        backend="default",
+        model="default",
+        output_path=video_path,
+        params={"frame_count": frame_count},
+    )
+
     return f"Video saved: {video_path} ({sz//1024}KB, {frame_count} frames, {len(script.segments)} segments)"
 
 
@@ -224,6 +235,104 @@ async def serve_dir(path: str) -> str:
     pub = Publisher()
     url = pub.serve_dir(path)
     return f"Serving: {url}"
+
+
+# ── Generation Log Tools ──────────────────────────────────
+
+
+@mcp.tool()
+async def log_list(
+    stage: str = "",
+    backend: str = "",
+    verdict: str = "",
+    limit: int = 20,
+    path: str = "",
+) -> str:
+    """List recent generation-log entries (newest first).
+
+    Args:
+        stage: Filter by stage: ingest/compose/synthesize/render.
+        backend: Filter by backend/model name.
+        verdict: Filter by verdict: pass/fail/needs_review.
+        limit: Max entries to return (default 20).
+        path: Optional log file path (default: ~/.mediaforge/generation.log.jsonl).
+
+    Returns:
+        One line per entry: timestamp, id, stage, backend, verdict, cost, output.
+    """
+    from mediaforge.generation_log import read_log
+
+    entries = read_log(
+        path=path or None,
+        stage=stage or None,
+        backend=backend or None,
+        verdict=verdict or None,
+        limit=limit,
+    )
+    if not entries:
+        return "(no log entries)"
+    lines = []
+    for e in entries:
+        cost = e.get("cost_estimate")
+        cost_s = f"{cost:.2f}" if cost is not None else "-"
+        lines.append(
+            f"{e['timestamp']}  {e['id']}  {e.get('stage',''):<10s} "
+            f"{e.get('backend',''):<16s} verdict={e.get('verdict') or '-':<12s} "
+            f"cost={cost_s:<8s} {e.get('output_path','')}"
+        )
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def log_summary(
+    group_by: str = "stage",
+    path: str = "",
+) -> str:
+    """Aggregate generation-log counts and costs.
+
+    Args:
+        group_by: 'stage' or 'backend'.
+        path: Optional log file path.
+
+    Returns:
+        Total count/cost plus per-group counts, costs, and last timestamp.
+    """
+    from mediaforge.generation_log import summary as gen_summary
+
+    s = gen_summary(path=path or None, group_by=group_by)
+    lines = [f"Total: {s['total_count']} entries, cost {s['total_cost']:.4f}"]
+    for key, g in sorted(s["groups"].items()):
+        lines.append(
+            f"  {key:<16s} count={g['count']:<5d} "
+            f"cost={g['cost_estimate']:.2f} last={g['last']}"
+        )
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def log_mark_verdict(
+    entry_id: str,
+    verdict: str,
+    note: str = "",
+    path: str = "",
+) -> str:
+    """Mark pass/fail/needs_review on a generation-log entry.
+
+    Args:
+        entry_id: Entry id (from log_list).
+        verdict: pass / fail / needs_review.
+        note: Short reason (optional).
+        path: Optional log file path.
+
+    Returns:
+        Confirmation of the updated verdict.
+    """
+    from mediaforge.generation_log import set_verdict
+
+    updated = set_verdict(entry_id, verdict, note=note, path=path or None)
+    if updated is None:
+        return f"Error: entry {entry_id} not found"
+    return f"marked {entry_id} → {updated['verdict']}"
 
 
 # ── Entry Point ───────────────────────────────────────────

@@ -93,6 +93,18 @@ class Synthesizer:
             except OSError:
                 pass
 
+        from mediaforge.generation_log import input_hash, log_entry
+
+        log_entry(
+            stage="synthesize",
+            input_hash=input_hash(" ".join(s.text for s in script.segments)),
+            prompt=f"{len(script.segments)} segments",
+            backend=self.backend,
+            model=self.backend,
+            output_path=output_path,
+            params={"segment_count": len(script.segments)},
+        )
+
         return output_path
 
     async def _generate_segments(

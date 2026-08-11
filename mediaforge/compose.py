@@ -165,6 +165,9 @@ class Composer:
     ) -> Script:
         """Generate a conversation script from source text."""
         if not text.strip():
+            from mediaforge.generation_log import log_entry
+
+            log_entry(stage="compose", note="empty content", verdict="fail")
             return Script(
                 title=title or "Untitled",
                 style=style,
@@ -180,6 +183,21 @@ class Composer:
 
         raw = self._call_llm(system, user)
         segments = self._parse_response(raw, voice_map or {})
+
+        from mediaforge.generation_log import input_hash, log_entry
+
+        log_entry(
+            stage="compose",
+            input_hash=input_hash(text),
+            prompt=f"{style.value} style",
+            backend=self.model,
+            model=self.model,
+            params={
+                "style": style.value,
+                "title": title or "",
+                "segment_count": len(segments),
+            },
+        )
 
         return Script(
             title=title or self._generate_title(text),

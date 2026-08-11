@@ -117,6 +117,21 @@ def cmd_video(args):
     engine = get_render_engine(args.render, **engine_kwargs)
     video = engine.render(script, audio_path, args.output)
 
+    from mediaforge.generation_log import log_entry
+
+    log_entry(
+        stage="render",
+        prompt=f"{args.render} engine",
+        backend=args.render,
+        model=args.render,
+        output_path=args.output,
+        params={
+            "fps": engine_kwargs.get("fps"),
+            "template": engine_kwargs.get("template"),
+            "style": engine_kwargs.get("style"),
+        },
+    )
+
     info = f"{script.segment_count} segments"
     if args.render == "hyperframes":
         info += f", {args.fps}fps"
@@ -140,6 +155,75 @@ def cmd_serve(args):
             time.sleep(1)
     except KeyboardInterrupt:
         pass
+    return 0
+
+
+def cmd_log(args):
+    from mediaforge.generation_log import (
+        diff as log_diff,
+        read_log,
+        set_verdict,
+        summary as log_summary,
+    )
+
+    if args.log_command == "summary":
+        s = log_summary(path=args.path, group_by=args.group_by)
+        print(f"Total: {s['total_count']} entries, cost {s['total_cost']:.4f}")
+        for key, g in sorted(s["groups"].items()):
+            print(
+                f"  {key:<16s} count={g['count']:<5d} "
+                f"cost={g['cost_estimate']:.2f} last={g['last']}"
+            )
+        return 0
+
+    if args.log_command == "diff":
+        by_id = {e["id"]: e for e in read_log(path=args.path)}
+        a, b = by_id.get(args.a), by_id.get(args.b)
+        if not a or not b:
+            print(f"Error: entry id not found ({args.a}, {args.b})", file=sys.stderr)
+            return 1
+        d = log_diff(a, b)
+        print(
+            f"=== {d['a']['id']} ({d['a']['timestamp']}) vs "
+            f"{d['b']['id']} ({d['b']['timestamp']}) ==="
+        )
+        if d["changed"]:
+            for k, (va, vb) in d["changed"].items():
+                print(f"  {k}: {va!r} -> {vb!r}")
+        else:
+            print("  (no field changes)")
+        print("--- prompt diff ---")
+        print(d["prompt_diff"])
+        return 0
+
+    if args.log_command == "verdict":
+        updated = set_verdict(args.id, args.verdict, note=args.note, path=args.path)
+        if updated is None:
+            print(f"Error: entry {args.id} not found", file=sys.stderr)
+            return 1
+        print(f"marked {args.id} → {updated['verdict']}")
+        return 0
+
+    # default: list (newest first)
+    entries = read_log(
+        path=args.path,
+        stage=args.stage,
+        backend=args.backend,
+        verdict=args.verdict,
+        limit=args.limit,
+    )
+    if not entries:
+        print("(no log entries)")
+        return 0
+    for e in entries:
+        verdict = e.get("verdict") or "-"
+        cost = e.get("cost_estimate")
+        cost_s = f"{cost:.2f}" if cost is not None else "-"
+        print(
+            f"{e['timestamp']}  {e['id']}  {e.get('stage',''):<10s} "
+            f"{e.get('backend',''):<16s} verdict={verdict:<12s} "
+            f"cost={cost_s:<8s} {e.get('output_path','')}"
+        )
     return 0
 
 
@@ -202,6 +286,30 @@ def main():
     # list-templates
     lt = sub.add_parser("list-templates", help="List available html-video templates")
 
+    # log
+    lg = sub.add_parser("log", help="Inspect the generation log (audit / cost / verdicts)")
+    lg.add_argument("--path", help="Log file path (default: ~/.mediaforge/generation.log.jsonl or MEDIAFORGE_LOG)")
+    lg.add_argument("--limit", type=int, default=20, help="Max entries to list (default 20)")
+    lg.add_argument("--stage", choices=["ingest", "compose", "synthesize", "render"])
+    lg.add_argument("--backend", help="Filter by backend/model name")
+    lg.add_argument("--verdict", choices=["pass", "fail", "needs_review"])
+    lg_sub = lg.add_subparsers(dest="log_command")
+    # log summary
+    ls = lg_sub.add_parser("summary", help="Aggregate counts/costs by stage or backend")
+    ls.add_argument("--path")
+    ls.add_argument("--group-by", default="stage", choices=["stage", "backend"])
+    # log diff
+    ld = lg_sub.add_parser("diff", help="Compare two entries")
+    ld.add_argument("--path")
+    ld.add_argument("a", help="Entry id (newer)")
+    ld.add_argument("b", help="Entry id (older)")
+    # log verdict
+    lv = lg_sub.add_parser("verdict", help="Mark pass/fail/needs_review on an entry")
+    lv.add_argument("--path")
+    lv.add_argument("id", help="Entry id")
+    lv.add_argument("verdict", choices=["pass", "fail", "needs_review"])
+    lv.add_argument("-n", "--note", default="", help="Reason for the verdict")
+
     args = parser.parse_args()
     if args.command == "podcast":
         return cmd_podcast(args)
@@ -220,6 +328,8 @@ def main():
         for name, desc in sorted(templates.items()):
             print(f"  {name:<18s}  {desc}")
         return 0
+    elif args.command == "log":
+        return cmd_log(args)
     else:
         parser.print_help()
         return 0
