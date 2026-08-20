@@ -15,6 +15,8 @@ from mediaforge.compose import Composer, ComposeError
 from mediaforge.synthesize import Synthesizer, SynthesizeError
 from mediaforge.render import Renderer, RenderError
 from mediaforge.publish import Publisher, PublishError
+from mediaforge.router import Router, Route, Budget, ContentProfile, analyze_content
+from mediaforge.pipeline import Pipeline, PipelineResult
 
 __all__ = [
     "Source", "Segment", "Script", "MediaOutput", "ContentStyle",
@@ -24,4 +26,6 @@ __all__ = [
     "Synthesizer", "SynthesizeError",
     "Renderer", "RenderError",
     "Publisher", "PublishError",
+    "Router", "Route", "Budget", "ContentProfile", "analyze_content",
+    "Pipeline", "PipelineResult",
 ]

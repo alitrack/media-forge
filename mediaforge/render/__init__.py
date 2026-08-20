@@ -33,6 +33,10 @@ from mediaforge.render import _default  # noqa: F401 — registers "default"
 from mediaforge.render import hyperframes  # noqa: F401 — registers "hyperframes"
 from mediaforge.render import html_video_templates  # noqa: F401 — registers "html-video-templates"
 
+# Browser-free engines (no Chrome/Playwright required)
+from mediaforge.render import _markie  # noqa: F401 — registers "markie"
+from mediaforge.render import _resvg  # noqa: F401 — registers "resvg"
+
 __all__ = [
     "RenderEngine",
     "Renderer",

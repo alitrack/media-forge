@@ -8,9 +8,16 @@ Turn any URL, PDF, or text into a professional podcast or video — **fully offl
 ┌────────┐    ┌──────────┐    ┌─────────────┐    ┌──────────┐    ┌──────────┐
 │ Ingest │ →  │ Compose  │ →  │ Synthesize  │ →  │ Render   │ →  │ Publish  │
 │ URL/PDF│    │ LLM      │    │ edge-tts    │    │Playwright│    │cloudflared│
-│ /text  │    │ script   │    │ MP3 concat  │    │+ ffmpeg  │    │tunnel    │
-└────────┘    └──────────┘    └─────────────┘    └──────────┘    └──────────┘
-   plugins         4 styles        3 backends        HTML frames       public URL
+│ /text  │    │ script   │    │ MP3 concat  │    │  markie  │    │tunnel    │
+└────────┘    └──────────┘    └─────────────┘    │  resvg   │    └──────────┘
+   plugins         4 styles        5 backends     │+ ffmpeg  │
+                                           ┌─────┴──────────┴──────────────┐
+                                           │  Router: auto-selects optimal │
+                                           │  backend chain per content    │
+                                           └───────────────────────────────┘
+```
+
+**5-stage pipeline with intelligent routing — content in, media out. No engine names needed.**
 ```
 
 **5-stage pipeline, each layer independently swappable.**
@@ -74,6 +81,10 @@ video = engine.render(script, audio, "/tmp/video.mp4", frame_count=6)
 # Animated 30fps (hyperframes):
 engine = get_render_engine("hyperframes", fps=30)
 video = engine.render(script, audio, "/tmp/video.mp4")
+
+# Browser-free (no Chrome):
+engine = get_render_engine("markie", theme="dracula")
+video = engine.render(md_text, audio, "/tmp/video.mp4")
 ```
 
 ### CLI
@@ -98,8 +109,48 @@ mediaforge video --text "$(cat notes.md)" \
     --output-preset 9:16 \
     --frame-style clean
 
+# Markdown → PNG (browser-free)
+mediaforge video --text "$(cat notes.md)" \
+    --render markie --theme dracula
+
 # Serve generated media
 mediaforge serve /tmp/output/
+```
+
+### Intelligent Routing (new)
+
+No need to know engine names. Content analysis picks the optimal pipeline:
+
+```python
+from mediaforge import Pipeline
+
+pipe = Pipeline()
+result = pipe.run("https://arxiv.org/abs/2303.08774")  # auto-detects everything
+print(result.video_path)
+
+# Or get a quick image — bypasses LLM+TTS
+pipe.quick_image("# Hello\n$$E=mc^2$$\n", "/tmp/out.png")
+
+# See what would happen without running
+from mediaforge import Router, analyze_content
+profile = analyze_content("求解椭圆 x²/4 + y²/3 = 1 的离心率")
+print(Router.route(profile).reason)
+# → "LaTeX math → markiecli (native math rendering); ..."
+```
+
+**Routing logic:**
+
+| Content has... | Render engine | Reason |
+|----------------|---------------|--------|
+| LaTeX math | `markiecli` (16MB Rust) | Native math + Mermaid, no Chrome |
+| Markdown | `markiecli` | Browser-free, 13 themes |
+| SVG | `resvg` (4MB Rust) | Pure Rust SVG→PNG |
+| Plain text, publish quality | `hyperframes` (Playwright) | 30fps CSS animation |
+| Plain text, draft | `default` or `resvg` fallback | Lighter is faster |
+
+```python
+# Override routing if needed
+result = pipe.run(text, prefer_render="hyperframes")
 ```
 
 ## Architecture
@@ -165,7 +216,7 @@ synth = Synthesizer(backend="azure", azure_key="...", azure_region="eastus")
 
 ### Stage 4: Render
 
-**Pluggable render engines.** Choose static or animated output.
+**Pluggable render engines.** Choose browser-based or browser-free output.
 
 #### Default Engine (static frames)
 
@@ -224,13 +275,42 @@ state = PipelineState(stage="synthesized", script={...})
 save_session(state, "demo.mediaforge")
 ```
 
+#### Browser-Free Engines ⓑ
+
+Two engines that require **zero browser/Chrome** — pure Rust, single-binary dependencies.
+
+| Engine | `name` | Deps | Input → Output | Best For |
+|--------|--------|------|----------------|----------|
+| `MarkieEngine` | `"markie"` | `markiecli` (16MB) | Markdown → PNG/SVG/PDF | Docs, Mermaid, LaTeX |
+| `ResvgEngine` | `"resvg"` | `resvg` (~4MB) | SVG → PNG | Graphics, diagrams |
+
+```bash
+# Install (choose one):
+cargo install markiecli resvg
+# or download prebuilt binaries from GitHub Releases
+```
+
+```python
+# Markdown → PNG + audio → video
+engine = get_render_engine("markie", theme="dracula", width=1200, png_scale=2.0)
+video = engine.render(md_content, "/tmp/audio.mp3", "/tmp/output.mp4")
+
+# SVG → PNG + audio → video
+engine = get_render_engine("resvg", width=800, scale=2.0)
+video = engine.render(svg_content, "/tmp/audio.mp3", "/tmp/output.mp4")
+```
+
 #### Engine Registry
 
-| Engine | `name` | Output | Best For |
-|--------|--------|--------|----------|
-| `DefaultEngine` | `"default"` | Static frames (30s) | Quick drafts, low CPU |
-| `Hyperframes` | `"hyperframes"` | 30fps animation (90s) | Final publish, demos |
-| `HtmlVideoTemplateEngine` | `"html-video-templates"` | GSAP template animation | Professional visuals, 23 templates |
+| Engine | `name` | Deps | Output | Best For |
+|--------|--------|------|--------|----------|
+| `DefaultEngine` | `"default"` | Playwright + Chrome | Static frames (30s) | Quick drafts, low CPU |
+| `Hyperframes` | `"hyperframes"` | Playwright + Chrome | 30fps animation (90s) | Final publish, demos |
+| `HtmlVideoTemplateEngine` | `"html-video-templates"` | Playwright + Chrome | GSAP template animation | Professional visuals, 23 templates |
+| **`MarkieEngine`** ⓑ | `"markie"` | **None** (pure Rust) | PNG/SVG/PDF + video | Markdown docs, Mermaid+LaTeX |
+| **`ResvgEngine`** ⓑ | `"resvg"` | **None** (pure Rust) | PNG + video | SVG graphics, diagrams |
+
+> ⓑ **Browser-free** — zero Chrome/Playwright dependency.
 
 #### Html-Video Templates Engine (GSAP, 3rd-party templates)
 
@@ -386,7 +466,9 @@ media-forge/
 │   └── render/          # Pluggable render engines
 │       ├── base.py          # RenderEngine Protocol + registry
 │       ├── hyperframes.py   # Hyperframes engine (CSS animation)
-│       ├── html_video_templates.py  # html-video GSAP template engine (NEW)
+│       ├── html_video_templates.py  # html-video GSAP template engine
+│       ├── _markie.py     # MarkieCli engine (browser-free, Markdown→PNG)
+│       ├── _resvg.py      # resvg engine (browser-free, SVG→PNG)
 │       ├── hooks.py         # 4-stage render hook pipeline
 │       ├── builtin_hooks.py # Watermark, progress bar, QR code hooks
 │       ├── export.py        # ExportEngine (FFmpeg + WebCodecs)
